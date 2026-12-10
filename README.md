@@ -47,8 +47,8 @@ Open <http://localhost:5173>. Routes are hash-based (`#/ab`, `#/mmm`, `#/reach`,
 ### Python
 
 ```bash
-pip install -r requirements-dev.txt   # layers pytest>=8,<9 on requirements.txt
-pytest
+python -m pip install -r requirements-dev.txt   # layers pytest>=8,<9 on requirements.txt
+python -m pytest                                # bare `pytest` also works (pythonpath = .)
 ```
 
 `pytest.ini` promotes warnings to errors (`filterwarnings = error`). The suite uses `streamlit.testing.v1.AppTest` to exercise defaults, resets, seeded redraws, preset switches, custom spend edits, edge margins (including 100%), collapsed/expanded hoods, and absence of raw HTML when `allow_html` is off. It also:

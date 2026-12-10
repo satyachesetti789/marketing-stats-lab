@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
+import sys
 import tomllib
 
 
@@ -74,7 +77,9 @@ def test_ci_workflow_covers_both_stacks_and_lower_bounds() -> None:
     assert "streamlit==1.50.0" in wf
     assert "plotly==6.3.0" in wf
     assert "pip install -r requirements-dev.txt" in wf
-    assert "PYTHONDONTWRITEBYTECODE=1 pytest" in wf
+    assert "PYTHONDONTWRITEBYTECODE=1 python -m pytest" in wf
+    assert "python -m pip install" in wf
+    assert "@v4" not in wf and "@v5" not in wf
     assert "npm ci" in wf
     assert "npm run check" in wf
 
@@ -84,3 +89,22 @@ def test_readme_documents_both_entrypoints_and_full_repo_deploy() -> None:
     for needle in ["streamlit run app.py", "npm ci", "npm run check", "pytest", "signallab/", "dist/index.html"]:
         assert needle in readme, f"README should mention {needle}"
     assert "Python 3.10+" not in readme
+
+
+def test_pytest_ini_exposes_repo_root_to_console_script_invocation() -> None:
+    ini = (ROOT / "pytest.ini").read_text(encoding="utf-8")
+    assert re.search(r"^testpaths\s*=\s*tests\s*$", ini, flags=re.MULTILINE)
+    assert re.search(r"^pythonpath\s*=\s*\.\s*$", ini, flags=re.MULTILINE)
+    # Bare `pytest` puts its own bin/ dir at sys.path[0]; pythonpath = . must still resolve root packages.
+    exe_name = "pytest.exe" if os.name == "nt" else "pytest"
+    console = shutil.which(exe_name, path=str(Path(sys.executable).parent)) or shutil.which(exe_name)
+    assert console, "pytest console script should be installed next to the test interpreter"
+    proc = subprocess.run(
+        [console, "--collect-only", "-q"],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode == 0, f"bare pytest collection failed:\n{proc.stdout}\n{proc.stderr}"
+    assert "ModuleNotFoundError" not in proc.stderr
