@@ -1,6 +1,7 @@
 import type { CSSProperties, ReactNode } from 'react';
-import { useState } from 'react';
+import { useEffect, useId, useState } from 'react';
 import { Check, ChevronDown, FlaskConical } from 'lucide-react';
+import { cn } from '../utils/cn';
 
 export const C = {
   ink: ['#1F2328', '#0D0F12'],
@@ -21,6 +22,7 @@ export function Btn({
   disabled = false,
   className = '',
   title,
+  ariaLabel,
 }: {
   children: ReactNode;
   onClick?: () => void;
@@ -29,6 +31,7 @@ export function Btn({
   disabled?: boolean;
   className?: string;
   title?: string;
+  ariaLabel?: string;
 }) {
   const [c, cd] = C[color];
   const sizes = { sm: 'px-3 py-1.5 text-[13px]', md: 'px-4 py-2 text-[14px]', lg: 'px-5 py-3 text-[15px]' };
@@ -38,7 +41,8 @@ export function Btn({
       onClick={onClick}
       disabled={disabled}
       title={title}
-      className={`btn ${sizes[size]} ${className}`}
+      aria-label={ariaLabel}
+      className={cn('btn', sizes[size], className)}
       style={{ '--c': c, '--cd': cd, color: color === 'ghost' ? '#1F2328' : '#FFFFFF' } as CSSProperties}
     >
       {children}
@@ -67,7 +71,8 @@ export function Slider({
   color?: string;
   hint?: string;
 }) {
-  const pct = ((value - min) / (max - min)) * 100;
+  const hintId = useId();
+  const pct = max > min ? ((value - min) / (max - min)) * 100 : 0;
   return (
     <div>
       <div className="flex items-center justify-between gap-2 mb-1.5">
@@ -88,11 +93,17 @@ export function Slider({
         value={value}
         onChange={(e) => onChange(parseFloat(e.target.value))}
         aria-label={label}
+        aria-valuetext={display}
+        aria-describedby={hint ? hintId : undefined}
         style={{
           background: `linear-gradient(to right, ${color} 0%, ${color} ${pct}%, #F1ECE3 ${pct}%, #F1ECE3 100%)`,
         }}
       />
-      {hint && <p className="text-[12.5px] text-inkmute mt-1 leading-snug">{hint}</p>}
+      {hint && (
+        <p id={hintId} className="text-[12.5px] text-inkmute mt-1 leading-snug">
+          {hint}
+        </p>
+      )}
     </div>
   );
 }
@@ -111,7 +122,7 @@ export function Tile({ label, value, sub, color = '#1F2328' }: { label: string; 
 
 export function Card({ children, className = '', color }: { children: ReactNode; className?: string; color?: string }) {
   return (
-    <div className={`rounded-2xl bg-white border ${className}`} style={{ borderColor: color ?? '#E4DED2' }}>
+    <div className={cn('rounded-2xl bg-white border', className)} style={{ borderColor: color ?? '#E4DED2' }}>
       {children}
     </div>
   );
@@ -140,23 +151,25 @@ export function PersonDot({
   intent?: boolean;
   className?: string;
 }) {
+  const rawId = useId();
+  const clipId = `pd-clip-${rawId.replace(/[^a-zA-Z0-9_-]/g, '')}`;
   return (
     <svg
       viewBox="0 0 32 32"
       width={fluid ? '100%' : size}
       height={fluid ? undefined : size}
       overflow="visible"
-      className={`${fluid ? 'block h-auto' : ''} ${className} ${ring ? 'pop' : ''}`}
+      className={cn(fluid && 'block h-auto', className, ring && 'pop')}
       aria-hidden="true"
     >
       <defs>
-        <clipPath id="pd-clip">
+        <clipPath id={clipId}>
           <circle cx="16" cy="16" r="13.2" />
         </clipPath>
       </defs>
       {ring && <circle cx="16" cy="16" r="14.6" fill="none" stroke="#F5B82E" strokeWidth="2.5" />}
       <circle cx="16" cy="16" r="13.2" fill={color} stroke="#1F2328" strokeOpacity="0.18" strokeWidth="1" />
-      <g clipPath="url(#pd-clip)" fill={ink}>
+      <g clipPath={`url(#${clipId})`} fill={ink}>
         <circle cx="16" cy="12.5" r="4.6" />
         <ellipse cx="16" cy="27.5" rx="9" ry="7" />
       </g>
@@ -194,7 +207,7 @@ const TONES = {
 export function Insight({ text, tone = 'neutral' }: { text: string; tone?: 'neutral' | 'good' | 'warn' }) {
   const t = TONES[tone];
   return (
-    <div className="rounded-2xl border border-line p-4 sm:p-5 flex gap-4" style={{ background: t.bg, borderLeft: `5px solid ${t.bar}` }}>
+    <div className="rounded-2xl border border-line p-4 sm:p-5 flex gap-4" style={{ background: t.bg, borderLeft: `5px solid ${t.bar}` }} aria-live="polite">
       <div className="flex-1">
         <div className="text-[11.5px] font-semibold uppercase tracking-wide text-inkmute mb-1">{t.label}</div>
         <p className="text-[15px] leading-relaxed text-ink">{text}</p>
@@ -206,27 +219,34 @@ export function Insight({ text, tone = 'neutral' }: { text: string; tone?: 'neut
 /* ---------- Prediction prompt ---------- */
 export function Predict({ question, options }: { question: string; options: string[] }) {
   const [pick, setPick] = useState<number | null>(null);
+  useEffect(() => setPick(null), [question]);
   return (
     <div className="rounded-2xl bg-white border border-line p-4 sm:px-5 flex flex-col sm:flex-row sm:items-center gap-3">
       <div className="flex-1 min-w-0">
         <div className="text-[11.5px] font-semibold uppercase tracking-wide text-grapedark mb-0.5">Before you press play — predict</div>
         <div className="font-display text-[17px] font-semibold leading-snug text-ink">{question}</div>
       </div>
-      <div className="flex flex-wrap gap-2 shrink-0">
+      <div className="flex flex-wrap gap-2 shrink-0" role="group" aria-label={question}>
         {options.map((o, i) => (
           <button
             key={o}
             type="button"
             onClick={() => setPick(i)}
-            className={`px-3.5 py-1.5 rounded-xl border text-[13.5px] font-semibold transition-colors ${
+            aria-pressed={pick === i}
+            className={cn(
+              'px-3.5 py-1.5 rounded-xl border text-[13.5px] font-semibold transition-colors',
               pick === i ? 'bg-ink text-white border-ink' : 'bg-white border-line hover:border-ink text-ink'
-            }`}
+            )}
           >
             {o}
           </button>
         ))}
       </div>
-      {pick !== null && <div className="sm:basis-full text-[13px] text-inkmute pop">Prediction noted. Run the simulation and see whether the data agrees.</div>}
+      {pick !== null && (
+        <div className="sm:basis-full text-[13px] text-inkmute pop" role="status">
+          Prediction noted: “{options[pick]}”. Run the simulation and see whether the data agrees.
+        </div>
+      )}
     </div>
   );
 }
@@ -250,18 +270,29 @@ export function Experiments({ items }: { items: Experiment[] }) {
         {items.map((c) => (
           <li
             key={c.id}
-            className={`flex items-start gap-3 rounded-xl px-3 py-2.5 border ${c.done ? 'bg-leaf/10 border-leaf/40' : 'bg-paper border-line'}`}
+            className={cn(
+              'flex items-start gap-3 rounded-xl px-3 py-2.5 border',
+              c.done ? 'bg-leaf/10 border-leaf/40' : 'bg-paper border-line'
+            )}
           >
             <span
-              className={`w-5 h-5 rounded-full flex items-center justify-center shrink-0 mt-0.5 ${c.done ? 'bg-leaf text-white pop' : 'border-2 border-inkmute/40'}`}
+              className={cn(
+                'w-5 h-5 rounded-full flex items-center justify-center shrink-0 mt-0.5',
+                c.done ? 'bg-leaf text-white pop' : 'border-2 border-inkmute/40'
+              )}
+              aria-hidden="true"
             >
               {c.done && <Check size={12} strokeWidth={3.5} />}
             </span>
-            <span className={`text-[14px] leading-snug ${c.done ? 'text-inkmute' : 'text-ink'}`}>{c.text}</span>
+            <span className={cn('text-[14px] leading-snug', c.done ? 'text-inkmute' : 'text-ink')}>{c.text}</span>
           </li>
         ))}
       </ul>
-      {all && <div className="mt-3 text-[13.5px] font-semibold text-tealdark">All done — you have seen the core idea from every angle.</div>}
+      {all && (
+        <div className="mt-3 text-[13.5px] font-semibold text-tealdark" role="status">
+          All done — you have seen the core idea from every angle.
+        </div>
+      )}
     </div>
   );
 }
@@ -279,16 +310,23 @@ export function UnderTheHood({
   extra?: ReactNode;
 }) {
   const [open, setOpen] = useState(false);
+  const panelId = useId();
   return (
     <div className="rounded-2xl bg-ink text-white overflow-hidden">
-      <button type="button" onClick={() => setOpen((o) => !o)} className="w-full flex items-center justify-between gap-3 px-5 py-4 text-left">
+      <button
+        type="button"
+        onClick={() => setOpen((o) => !o)}
+        aria-expanded={open}
+        aria-controls={panelId}
+        className="w-full flex items-center justify-between gap-3 px-5 py-4 text-left"
+      >
         <span className="flex items-center gap-2.5 font-display text-[17px] font-semibold">
-          <ChevronDown className={`w-5 h-5 text-white/70 transition-transform ${open ? 'rotate-180' : ''}`} />
+          <ChevronDown className={cn('w-5 h-5 text-white/70 transition-transform', open && 'rotate-180')} />
           Under the hood: the statistics behind this
         </span>
       </button>
       {open && (
-        <div className="px-5 pb-5 grid gap-3 sm:grid-cols-2">
+        <div id={panelId} className="px-5 pb-5 grid gap-3 sm:grid-cols-2">
           <div className="rounded-xl bg-white/10 p-4">
             <div className="text-[11px] font-semibold uppercase tracking-wider text-white/60">What it is called</div>
             <div className="font-display text-[20px] font-semibold mt-0.5">{term}</div>

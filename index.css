@@ -152,7 +152,38 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+
   .pop {
     animation: none;
   }
+
+  .btn,
+  .btn:active:not(:disabled),
+  .slider::-webkit-slider-thumb {
+    transition: none;
+    transform: none;
+  }
+
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+/* Keyboard focus for SVG week cells in Lab 02 */
+.week-cell:focus {
+  outline: none;
+}
+
+.week-cell:focus-visible > .week-hit {
+  fill: #2e86de;
+  fill-opacity: 0.16;
+  stroke: #2e86de;
+  stroke-width: 1.5;
 }

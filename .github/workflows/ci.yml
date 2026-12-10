@@ -1,0 +1,78 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  python-latest:
+    name: Python ${{ matrix.python-version }} · latest compatible
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ['3.11', '3.13']
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements-dev.txt
+      - name: Report versions
+        run: python -c "import sys, streamlit, numpy, pandas, scipy, plotly, pytest; print(sys.version); print('streamlit', streamlit.__version__, 'numpy', numpy.__version__, 'pandas', pandas.__version__, 'scipy', scipy.__version__, 'plotly', plotly.__version__, 'pytest', pytest.__version__)"
+      - name: Run pytest (warnings as errors)
+        run: PYTHONDONTWRITEBYTECODE=1 pytest
+
+  python-lower-bounds:
+    name: Python 3.11 · declared lower bounds
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: pip
+      - name: Install lower-bound dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install \
+            "streamlit==1.50.0" \
+            "numpy==2.0.2" \
+            "pandas==2.2.3" \
+            "scipy==1.14.1" \
+            "plotly==6.3.0" \
+            "pytest==8.4.2"
+      - name: Report versions
+        run: python -c "import streamlit, numpy, pandas, scipy, plotly, pytest; print('streamlit', streamlit.__version__, 'numpy', numpy.__version__, 'pandas', pandas.__version__, 'scipy', scipy.__version__, 'plotly', plotly.__version__, 'pytest', pytest.__version__)"
+      - name: Run pytest against lower bounds
+        run: PYTHONDONTWRITEBYTECODE=1 pytest
+
+  web:
+    name: Node ${{ matrix.node-version }} · typecheck, tests, build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        node-version: ['22', '24']
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node-version }}
+          cache: npm
+      - name: Install locked dependencies
+        run: npm ci
+      - name: Typecheck, unit & component tests, production build
+        run: npm run check
