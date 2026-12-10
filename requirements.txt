@@ -1,5 +1,8 @@
-streamlit>=1.35
-numpy>=1.26
-pandas>=2.1
-scipy>=1.11
-plotly>=5.20
+# Runtime dependencies for Streamlit Community Cloud and local `streamlit run app.py`.
+# Verified on Python 3.11 at both these lower bounds and latest releases (Dec 2026).
+# Test-only tooling lives in requirements-dev.txt.
+streamlit>=1.50,<2.0
+numpy>=2.0,<3.0
+pandas>=2.2,<4.0
+scipy>=1.14,<2.0
+plotly>=6.3,<8.0

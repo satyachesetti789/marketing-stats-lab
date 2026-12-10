@@ -42,7 +42,15 @@ export const StudyRoadmapView: React.FC<StudyRoadmapViewProps> = ({
               {completedCount}/{totalTopics} ({pct}%)
             </span>
           </div>
-          <div className="mt-2 h-2 rounded-full bg-[#EFECE5] overflow-hidden">
+          <div
+            className="mt-2 h-2 rounded-full bg-[#EFECE5] overflow-hidden"
+            role="progressbar"
+            aria-label="Syllabus topics completed"
+            aria-valuemin={0}
+            aria-valuemax={totalTopics}
+            aria-valuenow={completedCount}
+            aria-valuetext={`${completedCount} of ${totalTopics} topics (${pct}%)`}
+          >
             <div
               className="h-full rounded-full bg-[#0F766E] transition-all duration-300"
               style={{ width: `${pct}%` }}

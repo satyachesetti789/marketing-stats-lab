@@ -25,8 +25,10 @@ import { IncrementalityLab } from './components/labs/IncrementalityLab';
 import { BuildOptionsView } from './components/BuildOptionsView';
 import { StudyRoadmapView } from './components/StudyRoadmapView';
 import { LabId, ROADMAP_PHASES } from './data/roadmap';
+import { parseRouteHash, parseStoredIds, toggleId, type AppMode } from './utils/progress';
+import { cn } from './utils/cn';
 
-type Mode = 'home' | LabId | 'roadmap' | 'build';
+type Mode = AppMode;
 
 const LABS: {
   id: LabId;
@@ -58,7 +60,7 @@ const LABS: {
     Icon: TrendingUp,
     kicker: 'Lab 02 · Media mix modeling',
     title: 'Ad memory & diminishing returns',
-    tag: "Plan 16 weeks of budget and see why the first dollar works hardest and why last week's spend still sells.",
+    tag: "Plan 16 weeks on an equal $160k budget: watch early spend build to an inflection point before saturating, and last week's spend keep selling.",
     learns: 'Adstock · saturation · marginal ROAS',
   },
   {
@@ -85,21 +87,16 @@ const LABS: {
   },
 ];
 
-const MODES: Mode[] = ['home', 'ab', 'mmm', 'reach', 'incrementality', 'roadmap', 'build'];
 const KEY_LABS = 'signallab_labs_v2';
 const KEY_TOPICS = 'signallab_topics_v2';
+const LAB_IDS = new Set<string>(LABS.map((l) => l.id));
+const TOPIC_IDS = new Set<string>(ROADMAP_PHASES.flatMap((p) => p.topics.map((t) => t.id)));
 
-const fromHash = (): Mode => {
-  const h = window.location.hash.replace('#', '') as Mode;
-  return MODES.includes(h) ? h : 'home';
-};
+const fromHash = (): Mode => parseRouteHash(window.location.hash);
 
-function readList(key: string): string[] {
+function readList(key: string, allowed: ReadonlySet<string>): string[] {
   try {
-    const raw = window.localStorage.getItem(key);
-    if (!raw) return [];
-    const parsed: unknown = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === 'string') : [];
+    return parseStoredIds(window.localStorage.getItem(key), allowed);
   } catch {
     return [];
   }
@@ -118,8 +115,8 @@ function Logo() {
 
 export default function App() {
   const [mode, setMode] = useState<Mode>(fromHash);
-  const [done, setDone] = useState<string[]>(() => readList(KEY_LABS));
-  const [topics, setTopics] = useState<string[]>(() => readList(KEY_TOPICS));
+  const [done, setDone] = useState<string[]>(() => readList(KEY_LABS, LAB_IDS));
+  const [topics, setTopics] = useState<string[]>(() => readList(KEY_TOPICS, TOPIC_IDS));
 
   useEffect(() => {
     const onHash = () => setMode(fromHash());
@@ -143,17 +140,22 @@ export default function App() {
     } catch {
       /* ignore */
     }
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    const reduceMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    window.scrollTo({ top: 0, behavior: reduceMotion ? 'auto' : 'smooth' });
   };
 
-  const markLab = useCallback((id: LabId) => setDone((d) => (d.includes(id) ? d : [...d, id])), []);
-  const toggleTopic = (id: string) => setTopics((t) => (t.includes(id) ? t.filter((x) => x !== id) : [...t, id]));
+  const markLab = useCallback(
+    (id: LabId) => setDone((d) => (LAB_IDS.has(id) && !d.includes(id) ? [...d, id] : d)),
+    []
+  );
+  const toggleTopic = (id: string) => setTopics((t) => toggleId(t, id, TOPIC_IDS));
   const totalTopics = ROADMAP_PHASES.reduce((s, p) => s + p.topics.length, 0);
 
   const navBtn = (active: boolean) =>
-    `inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-[13.5px] font-semibold transition-colors ${
+    cn(
+      'inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-[13.5px] font-semibold transition-colors',
       active ? 'bg-ink text-white' : 'text-inkmute hover:bg-cream hover:text-ink'
-    }`;
+    );
 
   return (
     <div className="min-h-screen flex flex-col">
@@ -168,22 +170,22 @@ export default function App() {
           </button>
 
           <nav aria-label="Main" className="flex items-center gap-0.5 overflow-x-auto">
-            <button type="button" className={`${navBtn(mode === 'home')} hidden sm:inline-flex`} onClick={() => go('home')} title="Home">
+            <button type="button" aria-current={mode === 'home' ? 'page' : undefined} className={cn(navBtn(mode === 'home'), 'hidden sm:inline-flex')} onClick={() => go('home')} title="Home">
               <Home className="w-4 h-4" /> Home
             </button>
             <span className="w-px h-6 bg-line mx-1 shrink-0 hidden sm:block" />
             {LABS.map((l) => (
-              <button key={l.id} type="button" className={`${navBtn(mode === l.id)} shrink-0`} onClick={() => go(l.id)} title={l.title}>
+              <button key={l.id} type="button" aria-current={mode === l.id ? 'page' : undefined} className={cn(navBtn(mode === l.id), 'shrink-0')} onClick={() => go(l.id)} title={l.title}>
                 <l.Icon className="w-4 h-4" />
                 <span className="hidden md:inline">{l.kicker.split('·')[0].trim()}</span>
                 {done.includes(l.id) && <CheckCircle2 className="w-4 h-4 text-leaf" />}
               </button>
             ))}
             <span className="w-px h-6 bg-line mx-1 shrink-0" />
-            <button type="button" className={`${navBtn(mode === 'roadmap')} shrink-0`} onClick={() => go('roadmap')} title="Full syllabus">
+            <button type="button" aria-current={mode === 'roadmap' ? 'page' : undefined} className={cn(navBtn(mode === 'roadmap'), 'shrink-0')} onClick={() => go('roadmap')} title="Full syllabus">
               <MapIcon className="w-4 h-4" /> <span className="hidden sm:inline">Syllabus</span>
             </button>
-            <button type="button" className={`${navBtn(mode === 'build')} shrink-0`} onClick={() => go('build')} title="Build your own">
+            <button type="button" aria-current={mode === 'build' ? 'page' : undefined} className={cn(navBtn(mode === 'build'), 'shrink-0')} onClick={() => go('build')} title="Build your own">
               <Compass className="w-4 h-4" /> <span className="hidden sm:inline">Build your own</span>
             </button>
           </nav>

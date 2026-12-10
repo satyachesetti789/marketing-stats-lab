@@ -1,6 +1,14 @@
 import { useEffect, useMemo, useState } from 'react';
 import { RefreshCw } from 'lucide-react';
-import { Btn, Card, Experiment, Experiments, Insight, LessonHeader, PersonDot, Predict, Slider, Tile, UnderTheHood } from '../kit';
+import { simulateHoldout } from '../../utils/holdoutSim';
+import {
+  computeIncrementality,
+  fmtCurrency,
+  newcombeDiffInterval,
+  normalInv,
+} from '../../utils/stats';
+import { cn } from '../../utils/cn';
+import { Btn, Card, type Experiment, Experiments, Insight, LessonHeader, PersonDot, Predict, Slider, Tile, UnderTheHood } from '../kit';
 
 interface Props {
   onComplete: () => void;
@@ -11,48 +19,52 @@ const PRICE = 40; // average order value, $
 const COST = 200; // campaign cost, $
 const TEAL = '#129B8A';
 
-function simulate(baseline: number, adLift: number) {
-  const expIntent: boolean[] = [];
-  const expBuy: boolean[] = [];
-  const holdIntent: boolean[] = [];
-  const holdBuy: boolean[] = [];
-  for (let i = 0; i < N; i++) {
-    const w1 = Math.random() < baseline / 100;
-    expIntent.push(w1);
-    expBuy.push(w1 || Math.random() < adLift / 100);
-    const w2 = Math.random() < baseline / 100;
-    holdIntent.push(w2);
-    holdBuy.push(w2);
-  }
-  return { expIntent, expBuy, holdIntent, holdBuy };
-}
-
 export function IncrementalityLab({ onComplete }: Props) {
   const [baseline, setBaseline] = useState(30);
   const [adLift, setAdLift] = useState(15);
+  const [marginPct, setMarginPct] = useState(60);
   const [seed, setSeed] = useState(1);
   const [reruns, setReruns] = useState(0);
   const [sawHigh, setSawHigh] = useState(false);
-  const data = useMemo(() => simulate(baseline, adLift), [baseline, adLift, seed]);
+
+  // Seeded & pure: StrictMode double-render / double-memo produces identical draws.
+  const data = useMemo(() => simulateHoldout(baseline, adLift, seed, N), [baseline, adLift, seed]);
 
   useEffect(() => {
     if (baseline >= 80) setSawHigh(true);
   }, [baseline]);
 
-  const reported = data.expBuy.filter(Boolean).length;
-  const holdout = data.holdBuy.filter(Boolean).length;
-  const incremental = reported - holdout;
-  const incRevenue = incremental * PRICE;
-  const profitable = incRevenue >= COST;
-  const per10 = reported ? ((reported - holdout) / reported) * 10 : 0;
-  const iRoas = ((incremental * PRICE) / COST).toFixed(2);
-  const claimedRoas = ((reported * PRICE) / COST).toFixed(2);
+  const reported = data.expBuy.reduce((s, b) => s + (b ? 1 : 0), 0);
+  const holdout = data.holdBuy.reduce((s, b) => s + (b ? 1 : 0), 0);
+  const econ = useMemo(
+    () =>
+      computeIncrementality({
+        nExposed: N,
+        nHoldout: N,
+        exposedConversions: reported,
+        holdoutConversions: holdout,
+        aov: PRICE,
+        spend: COST,
+        grossMargin: marginPct / 100,
+      }),
+    [reported, holdout, marginPct]
+  );
+  const [liftCiLo, liftCiHi] = useMemo(
+    () => newcombeDiffInterval(reported / N, holdout / N, N, N, normalInv(0.975)),
+    [reported, holdout]
+  );
+
+  const { incremental, profitable, wouldBuyAnywayPer10, causedByAdPer10 } = econ;
+  const wouldText = wouldBuyAnywayPer10 === null ? '—' : `≈${wouldBuyAnywayPer10} of 10`;
+  const causedText = causedByAdPer10 === null ? '—' : `≈${causedByAdPer10} of 10`;
+  const liftPp = econ.liftRate * 100;
+  const marginNote = marginPct === 100 ? '100% margin: incremental revenue = contribution' : `${marginPct}% gross margin`;
 
   const experiments: Experiment[] = [
     { id: 'high', text: 'Raise "baseline purchase intent" to 80%. What happens to incremental purchases?', done: sawHigh },
     { id: 'inflated', text: 'Find settings where the platform reports 20 or more purchases but the ad only caused 5 or fewer.', done: reported >= 20 && incremental <= 5 },
     { id: 'rerun', text: 'Re-run the test three times with the same settings and watch the incremental number wobble — that is sampling noise.', done: reruns >= 3 },
-    { id: 'good', text: 'Make the ad lift 30% or more with baseline intent at 15% or less, so the campaign is genuinely profitable.', done: adLift >= 30 && baseline <= 15 && profitable },
+    { id: 'good', text: 'Make ad lift ≥30% with baseline intent ≤15% and clear break-even after gross margin.', done: adLift >= 30 && baseline <= 15 && profitable },
   ];
   const allDone = experiments.every((c) => c.done);
   useEffect(() => {
@@ -60,13 +72,13 @@ export function IncrementalityLab({ onComplete }: Props) {
   }, [allDone, onComplete]);
 
   const insight =
-    incremental < 0
-      ? `The holdout bought more than the exposed group this time (${holdout} vs ${reported}). With only ${N} people per group that happens by chance — re-run the test to see the numbers move. Small holdouts give noisy answers.`
-      : per10 >= 7
-        ? `The platform credits the campaign with ${reported} purchases, but ${holdout} of those people were going to buy anyway. The ad caused ${incremental}. Roughly ${Math.round(per10)} of every 10 reported purchases would have happened without the campaign.`
+    reported === 0
+      ? `No purchases were reported in either group this draw, so per-10 shares are undefined. The 95% CI on the rate gap is [${(liftCiLo * 100).toFixed(1)}, +${(liftCiHi * 100).toFixed(1)} pp] — ${N} people per arm can only detect large lifts.`
+      : incremental < 0
+        ? `The holdout bought more than the exposed group this time (${holdout} vs ${reported}), giving a noisy ${liftPp.toFixed(1)} pp gap (95% CI [${(liftCiLo * 100).toFixed(1)}, ${(liftCiHi * 100).toFixed(1)} pp]). With ${N} people per arm that happens by chance — negative “caused” purchases are estimation noise, not people un-buying because of the ad. Re-run to see it move.`
         : profitable
-          ? `This campaign works: it caused ${incremental} extra purchases (${incRevenue.toLocaleString('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 })}) for a ${COST}$ cost. About ${Math.round(per10)} in 10 reported purchases were going to happen anyway — the rest is genuine incremental effect.`
-          : `The ad caused ${incremental} purchases — ${incRevenue.toLocaleString('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 })} of revenue against a ${COST}$ cost. On paper the platform reports a ${claimedRoas}× ROAS; the honest incremental ROAS is ${iRoas}×, which does not cover the spend.`;
+          ? `Of ~10 purchases the platform credits to the campaign, roughly ${wouldBuyAnywayPer10} would have happened anyway (matching the holdout rate) and ~${causedByAdPer10} were caused by the ad. Those ${incremental} incremental purchases generate ${fmtCurrency(econ.incrementalRevenue)} revenue → ${fmtCurrency(econ.incrementalContribution)} contribution at ${marginPct}% margin, clearing the ${fmtCurrency(COST)} spend (net ${fmtCurrency(econ.netContribution)}). iROAS ${econ.iRoas.toFixed(2)}× beats the ${econ.breakEvenRoas.toFixed(2)}× break-even.`
+          : `The platform reports ${reported} purchases (${econ.reportedRoas.toFixed(2)}× reported ROAS), but ~${wouldBuyAnywayPer10} in 10 match the holdout baseline and only ~${causedByAdPer10} in 10 are incremental (${incremental} purchases). iROAS is ${econ.iRoas.toFixed(2)}×, below the ${econ.breakEvenRoas.toFixed(2)}× needed at ${marginPct}% margin: ${fmtCurrency(econ.incrementalContribution)} contribution vs ${fmtCurrency(COST)} spend (${fmtCurrency(econ.netContribution)} net).`;
 
   const group = (intent: boolean[], buy: boolean[]) => (
     <div className="grid grid-cols-8 gap-1.5 sm:gap-2 justify-items-center">
@@ -94,12 +106,12 @@ export function IncrementalityLab({ onComplete }: Props) {
           <div key={seed} className="grid sm:grid-cols-2 gap-4 pop">
             <Card className="p-4" color="#F5B82E">
               <div className="font-display text-[18px] font-semibold text-sundark">Exposed group · saw the ad</div>
-              <div className="text-[13px] text-inkmute mb-3">Purchases the platform reports: <b className="text-ink">{reported}</b></div>
+              <div className="text-[13px] text-inkmute mb-3">Purchases the platform reports: <b className="text-ink">{reported}</b> of {N}</div>
               {group(data.expIntent, data.expBuy)}
             </Card>
             <Card className="p-4" color={`${TEAL}88`}>
               <div className="font-display text-[18px] font-semibold text-tealdark">Holdout group · ad suppressed</div>
-              <div className="text-[13px] text-inkmute mb-3">Purchases without the ad: <b className="text-ink">{holdout}</b></div>
+              <div className="text-[13px] text-inkmute mb-3">Purchases without the ad: <b className="text-ink">{holdout}</b> of {N}</div>
               {group(data.holdIntent, data.holdBuy)}
             </Card>
           </div>
@@ -110,28 +122,44 @@ export function IncrementalityLab({ onComplete }: Props) {
             <span className="inline-flex items-center gap-1.5"><PersonDot size={18} /> did not purchase</span>
           </div>
 
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-            <Tile label="Platform reports" value={`${reported}`} sub="purchases after seeing the ad" color="#B87F08" />
-            <Tile label="Holdout purchases" value={`${holdout}`} sub="happened with no ad at all" color={TEAL} />
-            <Tile label="Incremental" value={`${reported} − ${holdout} = ${incremental}`} sub="purchases caused by the ad" color="#0B6E62" />
-            <Tile label="Would buy anyway" value={reported ? `${Math.round((holdout / reported) * 10)} of 10` : '—'} sub="of reported purchases" color="#B33A26" />
+          <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+            <Tile label="Platform reports" value={`${reported}`} sub={`${((reported / N) * 100).toFixed(1)}% of exposed`} color="#B87F08" />
+            <Tile label="Holdout purchases" value={`${holdout}`} sub={`${((holdout / N) * 100).toFixed(1)}% with no ad`} color={TEAL} />
+            <Tile label="Incremental" value={`${reported} − ${holdout} = ${incremental}`} sub={`${liftPp >= 0 ? '+' : ''}${liftPp.toFixed(1)} pp rate gap (equal n)`} color="#0B6E62" />
+            <Tile label="Would buy anyway" value={wouldText} sub="holdout share of reported (clamped)" color="#B33A26" />
+            <Tile label="Caused by the ad" value={causedText} sub="incremental share of reported" color="#0B6E62" />
+            <Tile
+              label="iROAS vs break-even"
+              value={`${econ.iRoas.toFixed(2)}× / ${econ.breakEvenRoas.toFixed(2)}×`}
+              sub={marginNote}
+              color={profitable ? '#2F7D33' : '#B33A26'}
+            />
           </div>
 
           <Card className="p-5" color={profitable ? '#4CAF50' : '#E8563F'}>
             <div className="flex flex-wrap items-center justify-between gap-3">
-              <div>
-                <div className="font-display text-[18px] font-semibold">Was the campaign worth it?</div>
-                <div className="text-[14px] text-inkmute mt-0.5">
-                  Incremental revenue {incremental} × {PRICE}$ = <b className="text-ink">{incRevenue.toLocaleString('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 })}</b> · campaign cost <b className="text-ink">{COST}$</b>
+              <div className="space-y-1 text-[14px] text-inkmute">
+                <div className="font-display text-[18px] font-semibold text-ink">Was the campaign worth it?</div>
+                <div>
+                  Incremental revenue: {incremental} × ${PRICE} = <b className="text-ink">{fmtCurrency(econ.incrementalRevenue)}</b>
+                </div>
+                <div>
+                  Contribution ({marginPct}% margin): <b className="text-ink">{fmtCurrency(econ.incrementalContribution)}</b> − spend <b className="text-ink">{fmtCurrency(COST)}</b> ={' '}
+                  <b className={profitable ? 'text-leafdark' : 'text-coraldark'}>{fmtCurrency(econ.netContribution)} net</b>
+                </div>
+                <div className="text-[12.5px]">
+                  Break-even iROAS = 1 / {(marginPct / 100).toFixed(2)} = <b className="text-ink">{econ.breakEvenRoas.toFixed(2)}×</b>
+                  {marginPct < 100 ? ` (revenue iROAS ${econ.iRoas.toFixed(2)}× × ${marginPct}% margin = ${econ.contributionRoas.toFixed(2)}× contribution return)` : ' (revenue payback: every incremental dollar is contribution)'}
+                  {econ.iCpa !== null ? ` · incremental CPA ${fmtCurrency(econ.iCpa)}` : ' · incremental CPA — (no positive lift)'}
                 </div>
               </div>
-              <div className={`font-display text-[20px] font-semibold px-4 py-2 rounded-xl text-white pop ${profitable ? 'bg-leaf' : 'bg-coral'}`}>
-                {profitable ? 'Profitable' : 'Loses money'}
+              <div className={cn('font-display text-[18px] font-semibold px-4 py-2 rounded-xl text-white pop shrink-0', profitable ? 'bg-leaf' : 'bg-coral')}>
+                {profitable ? 'Profitable' : incremental <= 0 ? 'No positive lift' : 'Below break-even'}
               </div>
             </div>
           </Card>
 
-          <Insight text={insight} tone={profitable ? 'good' : 'warn'} />
+          <Insight text={insight} tone={incremental < 0 || reported === 0 ? 'neutral' : profitable ? 'good' : 'warn'} />
         </div>
 
         <aside className="lg:col-span-4 space-y-4">
@@ -149,7 +177,7 @@ export function IncrementalityLab({ onComplete }: Props) {
                 setSeed((s) => s + 1);
               }}
               color="#E36D9C"
-              hint="Share of visitors who would purchase within the window even with no advertising."
+              hint="Share who buy within the window even with no ad. High intent inflates platform-reported ROAS."
             />
             <Slider
               label="Ad lift on everyone else"
@@ -163,7 +191,18 @@ export function IncrementalityLab({ onComplete }: Props) {
                 setSeed((s) => s + 1);
               }}
               color={TEAL}
-              hint="Share of the remaining, undecided visitors that the ad convinces to purchase."
+              hint={`Persuades ${adLift}% of non-intenders → true exposed rate ${(baseline + ((100 - baseline) * adLift) / 100).toFixed(1)}%.`}
+            />
+            <Slider
+              label="Gross margin"
+              value={marginPct}
+              min={20}
+              max={100}
+              step={5}
+              display={`${marginPct}%`}
+              onChange={setMarginPct}
+              color="#B87F08"
+              hint={`Break-even iROAS = 1 / margin = ${(100 / marginPct).toFixed(2)}×.${marginPct === 100 ? ' At 100%, revenue payback equals contribution payback.' : ''}`}
             />
             <Btn
               color="teal"
@@ -182,12 +221,12 @@ export function IncrementalityLab({ onComplete }: Props) {
       </div>
 
       <UnderTheHood
-        term="Incrementality · holdout tests · iROAS"
-        formula="iROAS = ((p_exposed − p_holdout) × N × AOV) / spend"
-        plain="Ad platforms report every conversion after an ad view or click (selection bias: people who see retargeting ads are already interested). A randomized holdout — a slice of the audience that is deliberately not shown the ad — estimates the counterfactual and isolates the causal effect. Incremental ROAS, not reported ROAS, should decide whether a campaign is profitable. Branded search and retargeting are the classic cases of impressive reported ROAS and modest incrementality."
+        term="Randomized holdout · counterfactual lift · Newcombe CI · margin-adjusted iROAS"
+        formula="iROAS = (p̂_exp − p̂_hold) · N_exp · AOV / spend     Break-even iROAS = 1 / gross margin"
+        plain={`Ad platforms count every post-exposure conversion, which conflates selection (who saw the ad) with causation (what the ad changed). Equal-sized randomized groups here let holdout purchases estimate baseline conversions in the exposed group: baseline share = holdout / reported, incremental share = (reported − holdout) / reported. Display counters clamp to 0–10 under small-sample noise; the unclamped rate gap and its Newcombe 95% score CI stay honest about uncertainty. Profitability requires incremental contribution (iROAS × margin) to cover spend — i.e. iROAS ≥ 1 / margin (${econ.breakEvenRoas.toFixed(2)}× here).`}
         extra={
-          <div className="sm:col-span-2 rounded-xl bg-white/10 p-4 font-mono text-[13px] text-white/80">
-            Live: exposed {reported}/{N} ({((reported / N) * 100).toFixed(1)}%) · holdout {holdout}/{N} ({((holdout / N) * 100).toFixed(1)}%) · lift {((incremental / N) * 100).toFixed(1)} pp · reported ROAS {claimedRoas}× · iROAS {iRoas}×
+          <div className="sm:col-span-2 rounded-xl bg-white/10 p-4 font-mono text-[13px] text-white/85 leading-relaxed">
+            Live: exposed {reported}/{N} ({((reported / N) * 100).toFixed(1)}%) · holdout {holdout}/{N} ({((holdout / N) * 100).toFixed(1)}%) · lift {liftPp >= 0 ? '+' : ''}{liftPp.toFixed(1)} pp · 95% Newcombe CI [{(liftCiLo * 100).toFixed(1)}, +{(liftCiHi * 100).toFixed(1)} pp] · reported ROAS {econ.reportedRoas.toFixed(2)}× · iROAS {econ.iRoas.toFixed(2)}× · contribution return {econ.contributionRoas.toFixed(2)}× · net {fmtCurrency(econ.netContribution)}
           </div>
         }
       />

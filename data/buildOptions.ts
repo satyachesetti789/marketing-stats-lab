@@ -76,24 +76,33 @@ tab1, tab2 = st.tabs(["A/B Test Z-Test", "Adstock + Hill"])
 
 with tab1:
     n = st.slider("Visitors per variant", 200, 15000, 3000, step=100)
-    p_a = st.slider("Control CVR (%)", 1.0, 15.0, 4.0) / 100
-    lift = st.slider("Relative lift (%)", -20, 40, 15) / 100
+    p_a = st.slider("True control CVR (%)", 1.0, 15.0, 4.0) / 100
+    lift = st.slider("True relative lift (%)", -20, 40, 15) / 100
     p_b = p_a * (1 + lift)
+    seed = st.number_input("Random seed", 0, 99999, 42)
 
-    p_pool = (p_a + p_b) / 2
-    se = np.sqrt(2 * p_pool * (1 - p_pool) / n)
-    z = (p_b - p_a) / se
-    p_val = 2 * (1 - norm.cdf(abs(z)))
-    st.metric("Two-sided p-value", f"{p_val:.4f}", "Significant" if p_val < 0.05 else "Noise")
+    # Simulate observed sample counts; test p_hat, NOT the hidden true rates.
+    rng = np.random.default_rng(int(seed))
+    conv_a, conv_b = int(rng.binomial(n, p_a)), int(rng.binomial(n, p_b))
+    phat_a, phat_b = conv_a / n, conv_b / n
+    p_pool = (conv_a + conv_b) / (2 * n)
+    if p_pool in (0.0, 1.0):
+        z, p_val = 0.0, 1.0
+    else:
+        se = np.sqrt(2 * p_pool * (1 - p_pool) / n)
+        z = (phat_b - phat_a) / se
+        p_val = float(2 * norm.sf(abs(z)))
+    st.write(f"Observed: {conv_a}/{n} ({phat_a:.2%}) vs {conv_b}/{n} ({phat_b:.2%})")
+    st.metric("Two-sided p-value", f"{p_val:.4f}", "Significant" if p_val < 0.05 else "Not significant")
 
 with tab2:
-    lam = st.slider("Adstock decay (λ)", 0.0, 0.85, 0.45)
-    k = st.slider("Half-saturation ($k)", 20, 120, 55)
+    lam = st.slider("Adstock retention (λ)", 0.0, 0.85, 0.45)
+    k = st.slider("Half-saturation K ($k)", 20, 120, 55)
     s = st.slider("Hill shape (S)", 0.7, 3.5, 1.6)
     spend = np.array([40, 40, 40, 0, 0, 0, 40, 40, 40, 0, 0, 0], dtype=float)
     adstock = np.zeros_like(spend)
     for t in range(len(spend)):
-        adstock[t] = spend[t] + (lam * adstock[t - 1] if t > 0 else 0)
+        adstock[t] = spend[t] + (lam * adstock[t - 1] if t > 0 else 0.0)
     revenue = 220 * (adstock ** s) / (adstock ** s + k ** s)
     st.line_chart({"Spend ($k)": spend, "Adstock": adstock, "Revenue ($k)": revenue})`,
     scores: {
@@ -122,7 +131,7 @@ with tab2:
     bestFor: 'Building deep first-principles intuition (because coding each equation yourself cements it!) plus a show-stopping portfolio site.',
     firstProject: 'Fork the formula logic for Hill saturation + tangent lines and add a 2-channel optimal budget allocator slider.',
     summary:
-      'When you implement normal CDFs, Beta densities, and Hill derivatives right inside browser SVG, nothing stays a black box. Instant 60fps transitions let learners *feel* how sample size squeezes variance or how S-curves reward pulsing—and anyone can open it on phone or desktop with zero cold-start spin-up.',
+      'When you implement normal tails, Wilson/Newcombe score intervals, and Hill derivatives right inside browser SVG, nothing stays a black box. Instant 60fps transitions let learners *feel* how sample size squeezes variance or how S-curves reward pulsing—and anyone can open it on phone or desktop with zero cold-start spin-up.',
     strengths: [
       'Best-in-class speed, aesthetics, responsive feel, and custom editorial storytelling.',
       'Zero backend server costs—static bundles load instantaneously forever.',
@@ -134,14 +143,15 @@ with tab2:
       'Requires JavaScript/TypeScript fluency and manual chart accessibility work.',
     ],
     steps: [
-      { title: 'Isolate pure math in src/utils/stats.ts', detail: 'Keep statistical formulas framework-free and verify each output once against Python SciPy.' },
+      { title: 'Isolate pure math in utils/stats.ts', detail: 'Keep statistical formulas framework-free and cross-check every output against Python SciPy in unit tests.' },
       { title: 'Design 1 visual concept per lab', detail: 'Avoid bloated dashboards. Pair 3–5 purposeful sliders with one unmistakable diagram and a plain-English verdict.' },
       { title: 'Add real-world presets + randomness', detail: 'Include presets ("Branded Search", "A/A Test") and a "Simulate draw" button to build intuition for sampling variance.' },
       { title: 'End with a 1-question check', detail: 'Prompt yourself (or readers) to predict what happens before dragging a slider—active recall doubles retention.' },
     ],
     codeLanguage: 'typescript',
-    codeFilename: 'src/utils/mmm.ts',
-    starterCode: `export function geometricAdstock(spends: number[], lambda: number): number[] {
+    codeFilename: 'utils/mmm.ts',
+    starterCode: `export function geometricAdstock(spends: readonly number[], lambda: number): number[] {
+  if (!(lambda >= 0 && lambda < 1)) throw new RangeError("lambda must be in [0, 1)");
   let carry = 0;
   return spends.map((spend) => {
     carry = spend + lambda * carry;
@@ -149,14 +159,17 @@ with tab2:
   });
 }
 
-// Hill saturation response & exact analytical derivative (Marginal ROAS)
+// Hill response f(x), average return f(x)/x, and exact marginal slope f'(x).
+// At x <= 0: f'(0) is 0 for s > 1, vMax/k for s = 1, and Infinity for s < 1.
 export function hillMetrics(x: number, k: number, s: number, vMax: number) {
-  const safeX = Math.max(x, 1e-4);
-  const xs = safeX ** s;
-  const ks = k ** s;
-  const revenue = (vMax * xs) / (xs + ks);
-  const mRoas = (vMax * s * ks * safeX ** (s - 1)) / (xs + ks) ** 2;
-  return { revenue, avgRoas: revenue / safeX, mRoas };
+  if (x <= 0) {
+    const mRoas = s > 1 ? 0 : s === 1 ? vMax / k : Infinity;
+    return { revenue: 0, avgRoas: 0, mRoas };
+  }
+  const ratioS = (x / k) ** s;
+  const revenue = (vMax * ratioS) / (1 + ratioS);
+  const mRoas = ((vMax * s) / k) * (x / k) ** (s - 1) / (1 + ratioS) ** 2;
+  return { revenue, avgRoas: revenue / x, mRoas };
 }`,
     scores: {
       skill: { nocode: 25, python: 62, web: 99, pro: 86 },
@@ -203,25 +216,29 @@ export function hillMetrics(x: number, k: number, s: number, vMax: number) {
     ],
     codeLanguage: 'excel',
     codeFilename: 'Google Sheets / Excel — copy straight into cells',
-    starterCode: `// --- TAB 1: TWO-PROPORTION A/B TEST ---
-// B2 = Visitors per variant | B3 = Control Conv | B4 = Variant Conv
-pA:      =B3/B2
-pB:      =B4/B2
-pPool:   =(B3+B4)/(2*B2)
-SE:      =SQRT(pPool*(1-pPool)*(2/B2))
-Z_Score: =(pB-pA)/SE
-P_Value: =2*(1-NORM.S.DIST(ABS(Z_Score), TRUE))
+    starterCode: `[TAB 1: TWO-PROPORTION A/B TEST]
+Inputs: B2 = visitors per arm, B3 = control conversions, B4 = variant conversions
+Paste only the =formula part into the target cell:
 
-// --- TAB 2: GEOMETRIC ADSTOCK + HILL SATURATION ---
-// $C$1 = Decay lambda (0.5) | $C$2 = Half-sat K (50) | $C$3 = Shape S (1.6) | $C$4 = Vmax (230)
-// Column B = Weekly Spend starting at row 6
-C6 (Week 1 Adstock): =B6
-C7 (Week 2 Adstock): =B7 + $C$1 * C6          // drag down to row 21
-D6 (Hill Revenue):   =$C$4 * (C6^$C$3) / (C6^$C$3 + $C$2^$C$3)
+B5  (pA)       =B3/B2
+B6  (pB)       =B4/B2
+B7  (pPool)    =(B3+B4)/(2*B2)
+B8  (SE)       =SQRT(B7*(1-B7)*(2/B2))
+B9  (Z score)  =IF(B8=0, 0, (B6-B5)/B8)
+B10 (p-value)  =2*NORM.S.DIST(-ABS(B9), TRUE)
 
-// --- TAB 3: POISSON REACH FROM GRPs ---
-// B10 = GRPs (e.g. 150)  ->  Reach % (1+ exposure)
-Reach:   =1 - POISSON.DIST(0, B10/100, FALSE)`,
+[TAB 2: GEOMETRIC ADSTOCK + HILL SATURATION]
+Inputs: C1 = retention λ (0.5), C2 = half-sat K (50), C3 = shape S (1.6), C4 = Vmax (230)
+Column B6:B21 = weekly spend for weeks 1–16
+
+C6  (week 1 adstock)  =B6
+C7  (week 2+ adstock) =B7 + $C$1*C6     [fill C7 down to C21]
+D6  (Hill response)   =IF(C6=0, 0, $C$4*(C6^$C$3)/((C6^$C$3)+($C$2^$C$3)))   [fill D6 down to D21]
+
+[TAB 3: POISSON REACH FROM GRPs]
+Input: F2 = GRPs (for example 150)
+F3  (Reach 1+)   =1-POISSON.DIST(0, F2/100, FALSE)
+F4  (Avg Freq)   =(F2/100)/F3`,
     scores: {
       skill: { nocode: 99, python: 74, web: 52, pro: 64 },
       goal: { intuition: 82, datasets: 78, portfolio: 58, team: 96 },

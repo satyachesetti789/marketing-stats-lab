@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useId, useMemo, useState } from 'react';
 import {
   Check,
   Clock,
@@ -44,6 +44,10 @@ export const BuildOptionsView: React.FC = () => {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [inspectorTab, setInspectorTab] = useState<'plan' | 'code'>('plan');
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const tabId = useId();
+  const planTabId = `${tabId}-plan`;
+  const codeTabId = `${tabId}-code`;
+  const panelId = `${tabId}-panel`;
 
   const ranked = useMemo(() => rankBuildOptions(skill, goal, time), [skill, goal, time]);
   const topMatch = ranked[0];
@@ -92,11 +96,12 @@ export const BuildOptionsView: React.FC = () => {
             <div className="text-[12.5px] font-semibold text-[#161B22] mb-2">
               1. Coding comfort
             </div>
-            <div className="flex flex-wrap gap-1.5">
+            <div className="flex flex-wrap gap-1.5" role="group" aria-label="Coding comfort">
               {SKILL_CHOICES.map((c) => (
                 <button
                   key={c.value}
                   type="button"
+                  aria-pressed={skill === c.value}
                   onClick={() => handleFilterChange(setSkill)(c.value)}
                   className={`px-3 py-1.5 rounded-lg text-[12px] font-medium border transition-colors ${
                     skill === c.value
@@ -114,11 +119,12 @@ export const BuildOptionsView: React.FC = () => {
             <div className="text-[12.5px] font-semibold text-[#161B22] mb-2">
               2. Primary goal
             </div>
-            <div className="flex flex-wrap gap-1.5">
+            <div className="flex flex-wrap gap-1.5" role="group" aria-label="Primary goal">
               {GOAL_CHOICES.map((c) => (
                 <button
                   key={c.value}
                   type="button"
+                  aria-pressed={goal === c.value}
                   onClick={() => handleFilterChange(setGoal)(c.value)}
                   className={`px-3 py-1.5 rounded-lg text-[12px] font-medium border transition-colors ${
                     goal === c.value
@@ -136,11 +142,12 @@ export const BuildOptionsView: React.FC = () => {
             <div className="text-[12.5px] font-semibold text-[#161B22] mb-2">
               3. Time budget
             </div>
-            <div className="flex flex-wrap gap-1.5">
+            <div className="flex flex-wrap gap-1.5" role="group" aria-label="Time budget">
               {TIME_CHOICES.map((c) => (
                 <button
                   key={c.value}
                   type="button"
+                  aria-pressed={time === c.value}
                   onClick={() => handleFilterChange(setTime)(c.value)}
                   className={`px-3 py-1.5 rounded-lg text-[12px] font-medium border transition-colors ${
                     time === c.value
@@ -167,6 +174,7 @@ export const BuildOptionsView: React.FC = () => {
               <button
                 key={option.id}
                 type="button"
+                aria-pressed={isSelected}
                 onClick={() => setSelectedId(option.id)}
                 className={`w-full text-left rounded-xl p-4 border transition-all ${
                   isSelected
@@ -242,9 +250,13 @@ export const BuildOptionsView: React.FC = () => {
             </div>
 
             {/* Sub-tab toggle: Blueprint vs Starter Code */}
-            <div className="mt-5 inline-flex p-0.5 rounded-lg bg-[#F3EFE7] border border-[#E5E0D6]">
+            <div className="mt-5 inline-flex p-0.5 rounded-lg bg-[#F3EFE7] border border-[#E5E0D6]" role="tablist" aria-label="Stack detail view">
               <button
                 type="button"
+                role="tab"
+                id={planTabId}
+                aria-selected={inspectorTab === 'plan'}
+                aria-controls={panelId}
                 onClick={() => setInspectorTab('plan')}
                 className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-md text-[12.5px] font-semibold transition-all ${
                   inspectorTab === 'plan'
@@ -257,6 +269,10 @@ export const BuildOptionsView: React.FC = () => {
               </button>
               <button
                 type="button"
+                role="tab"
+                id={codeTabId}
+                aria-selected={inspectorTab === 'code'}
+                aria-controls={panelId}
                 onClick={() => setInspectorTab('code')}
                 className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-md text-[12.5px] font-semibold transition-all ${
                   inspectorTab === 'code'
@@ -271,7 +287,7 @@ export const BuildOptionsView: React.FC = () => {
           </div>
 
           {inspectorTab === 'plan' ? (
-            <div className="p-6 space-y-6">
+            <div id={panelId} role="tabpanel" aria-labelledby={planTabId} className="p-6 space-y-6">
               {/* 4 steps */}
               <div>
                 <h4 className="text-[11.5px] font-semibold uppercase tracking-[0.07em] text-[#6B7280] mb-3">
@@ -343,7 +359,7 @@ export const BuildOptionsView: React.FC = () => {
               </div>
             </div>
           ) : (
-            <div className="p-5 bg-[#FBF9F5]">
+            <div id={panelId} role="tabpanel" aria-labelledby={codeTabId} className="p-5 bg-[#FBF9F5]">
               <div className="rounded-xl overflow-hidden border border-[#2B323D] bg-[#161B22]">
                 <div className="flex items-center justify-between gap-3 px-4 py-2.5 border-b border-[#2B323D] bg-[#1C222B]">
                   <span className="font-mono text-[11.5px] text-[#D4CEC1] truncate">
@@ -366,6 +382,10 @@ export const BuildOptionsView: React.FC = () => {
                       </>
                     )}
                   </button>
+
+                  <span role="status" aria-live="polite" className="sr-only">
+                    {copiedId === active.id ? 'Starter code copied to clipboard.' : ''}
+                  </span>
                 </div>
                 <pre className="p-4 overflow-x-auto text-[12px] leading-relaxed font-mono text-[#F3EFE7]">
                   <code>{active.starterCode}</code>
@@ -400,15 +420,22 @@ export const BuildOptionsView: React.FC = () => {
                 return (
                   <tr
                     key={option.id}
-                    onClick={() => setSelectedId(option.id)}
-                    className={`cursor-pointer transition-colors ${
+                    className={`transition-colors ${
                       option.id === active.id
                         ? 'bg-[#0F766E]/[0.06]'
                         : 'hover:bg-[#FBF9F5]'
                     }`}
                   >
                     <td className="py-3 px-4 font-semibold text-[#161B22] whitespace-nowrap">
-                      <span>{option.shortName}</span>
+                      <button
+                        type="button"
+                        onClick={() => setSelectedId(option.id)}
+                        aria-pressed={option.id === active.id}
+                        className="font-semibold text-left underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-[#0F766E] rounded-sm"
+                        title={`Inspect ${option.name}`}
+                      >
+                        {option.shortName}
+                      </button>
                       <span
                         className={`ml-2 font-mono text-[11px] px-1.5 py-0.5 rounded ${
                           isTop
